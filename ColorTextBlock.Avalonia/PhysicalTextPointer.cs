@@ -123,23 +123,24 @@ namespace ColorTextBlock.Avalonia
             if (other is null)
                 throw new ArgumentNullException(nameof(other));
 
-            var depthCompare = PathDepth.CompareTo(other.PathDepth);
-            if (depthCompare != 0)
-                return depthCompare;
-
-            for (var i = 0; i < PathDepth; i++)
-            {
-                if (ReferenceEquals(_path[i], other._path[i]))
-                    continue;
-
-                var pathCompare = RuntimeHelpers.GetHashCode(_path[i]).CompareTo(RuntimeHelpers.GetHashCode(other._path[i]));
-                if (pathCompare != 0)
-                    return pathCompare;
-            }
-
+            // Two pointers are ordered by their position in the text.
+            //
+            // The owner chain cannot be used for that: two runs are unrelated objects and
+            // the order of their hash codes has no meaning, so comparing them would decide
+            // the order of a selection at random - the selection would then be painted and
+            // copied backwards.
             var indexCompare = Index.CompareTo(other.Index);
             if (indexCompare != 0)
                 return indexCompare;
+
+            // Same position in the text: order by the visual position of the geometry.
+            var geometryCompare = Geometry.Top.CompareTo(other.Geometry.Top);
+            if (geometryCompare != 0)
+                return geometryCompare;
+
+            geometryCompare = Geometry.Left.CompareTo(other.Geometry.Left);
+            if (geometryCompare != 0)
+                return geometryCompare;
 
             var internalIndexCompare = InternalIndex.CompareTo(other.InternalIndex);
             if (internalIndexCompare != 0)

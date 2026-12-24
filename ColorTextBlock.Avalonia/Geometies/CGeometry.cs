@@ -41,6 +41,15 @@ namespace ColorTextBlock.Avalonia.Geometries
 
         public abstract void Render(DrawingContext ctx);
 
+        /// <summary>
+        /// Paints the background of the run.
+        /// <para>
+        /// Called before the selection is painted, so that a run with its own background
+        /// (inline code for example) does not hide the selection highlight.
+        /// </para>
+        /// </summary>
+        internal virtual void RenderBackground(DrawingContext ctx) { }
+
         internal void RequestRepaint() => RepaintRequested?.Invoke();
 
         public abstract PhysicalTextPointer CalcuatePointerFrom(int index);

@@ -49,14 +49,41 @@ namespace UnitTest.Base.Apps
             ApplicationStarted = true;
         }
 
+        /// <summary>
+        /// Starts the Avalonia application of the tests.
+        /// <para>
+        /// The application is started once per process: <see cref="AppBuilder.Setup"/> can only
+        /// be called once, so a second call throws "Setup was already called on one of AppBuilder
+        /// instances". The tests that need it derive from <c>UnitTestBase</c>, and every fixture
+        /// of an assembly creates an instance of that base class, so the start has to be shared.
+        /// </para>
+        /// </summary>
         public static IDisposable Start()
         {
-            var starter = new AppStarter();
+            lock (sync)
+            {
+                if (starter is null)
+                {
+                    starter = new AppStarter();
 
-            var th = new Thread(starter.Start);
-            th.Start();
+                    var th = new Thread(starter.Start);
+                    th.Start();
+                }
+            }
 
-            return starter;
+            // The lifetime is shared by every fixture of the process and outlives them, so the
+            // returned handle does not shut the application down.
+            return SharedDisposable.Instance;
+        }
+
+        private static readonly object sync = new();
+        private static AppStarter? starter;
+
+        private sealed class SharedDisposable : IDisposable
+        {
+            public static readonly SharedDisposable Instance = new();
+
+            public void Dispose() { }
         }
     }
 
