@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Metadata;
 using Avalonia.Rendering.Composition;
 using Avalonia.Utilities;
@@ -774,48 +775,48 @@ namespace ColorTextBlock.Avalonia
                 context.FillRectangle(Background, new Rect(0, 0, Bounds.Width, Bounds.Height));
             }
 
+            // The backgrounds of the runs are painted before the selection, otherwise a run
+            // with its own background (inline code for example) would hide the selection.
+            foreach (var metry in _metries)
+            {
+                metry.RenderBackground(context);
+            }
+
             IBrush select = SelectionBrush ?? Brushes.Cyan;
             List<Rect>? fillAfter = null;
 
-            var bgnPhysical = _beginSelect as PhysicalTextPointer;
-            var endPhysical = _endSelect as PhysicalTextPointer;
-            if (bgnPhysical is not null && endPhysical is not null)
+            if (TryGetSelectionRange(out int selBegin, out int selEnd))
             {
                 fillAfter = new List<Rect>();
 
-                if (bgnPhysical > endPhysical)
+                int offset = 0;
+                foreach (var metry in _metries)
                 {
-                    var inter = bgnPhysical;
-                    bgnPhysical = endPhysical;
-                    endPhysical = inter;
-                }
+                    int length = metry.CaretLength;
+                    int metryBegin = offset;
+                    int metryEnd = offset + length;
+                    offset = metryEnd;
 
+                    if (metryEnd <= selBegin || metryBegin >= selEnd)
+                        continue;
 
-                if (ReferenceEquals(bgnPhysical.Geometry, endPhysical.Geometry))
-                {
-                    var rct = new Rect(
-                        bgnPhysical.Geometry.Left + bgnPhysical.Distance,
-                        bgnPhysical.Geometry.Top,
-                        endPhysical.Distance - bgnPhysical.Distance,
-                        bgnPhysical.Geometry.Height);
+                    // The part of the run that is selected, as an offset inside the run.
+                    int from = Math.Max(selBegin, metryBegin) - metryBegin;
+                    int to = Math.Min(selEnd, metryEnd) - metryBegin;
 
-                    TryRender(bgnPhysical.Geometry, rct);
-                }
-                else
-                {
-                    TryRender(bgnPhysical.Geometry, new Rect(bgnPhysical.Geometry.Left + bgnPhysical.Distance, bgnPhysical.Geometry.Top, bgnPhysical.Geometry.Width - bgnPhysical.Distance, bgnPhysical.Geometry.Height));
-
-                    foreach (var inter in _intermediates)
+                    Rect rct;
+                    if (from <= 0 && to >= length)
                     {
-                        TryRender(inter, new Rect(inter.Left, inter.Top, inter.Width, inter.Height));
+                        rct = new Rect(metry.Left, metry.Top, metry.Width, metry.Height);
+                    }
+                    else
+                    {
+                        double left = metry.Left + GetOffsetDistance(metry, from);
+                        double right = metry.Left + GetOffsetDistance(metry, to);
+                        rct = new Rect(left, metry.Top, right - left, metry.Height);
                     }
 
-                    TryRender(endPhysical.Geometry, new Rect(endPhysical.Geometry.Left, endPhysical.Geometry.Top, endPhysical.Distance, endPhysical.Geometry.Height));
-                }
-
-                void TryRender(CGeometry metry, Rect rct)
-                {
-                    if (metry is TextGeometry)
+                    if (IsTextGeometry(metry))
                     {
                         context.FillRectangle(select, rct);
                     }
@@ -893,15 +894,21 @@ namespace ColorTextBlock.Avalonia
 
         public void Select(TextPointer begin, TextPointer end)
         {
+            // The selection is always stored from the earlier to the later position, so that
+            // the painted highlight and the copied text always cover the same range.
+            if (begin is PhysicalTextPointer beginPhysical
+                && end is PhysicalTextPointer endPhysical
+                && beginPhysical.Index > endPhysical.Index)
+            {
+                (begin, end) = (end, begin);
+            }
+
             ComplementIntermediate(begin, end);
             InvalidateVisual();
         }
 
         private void ComplementIntermediate(TextPointer beginPointer, TextPointer endPointer)
         {
-            bool bgn = false;
-            bool end = false;
-
             _beginSelect = beginPointer;
             _endSelect = endPointer;
             _intermediates.Clear();
@@ -911,6 +918,9 @@ namespace ColorTextBlock.Avalonia
 
             if (beginPhysical is null || endPhysical is null)
                 return;
+
+            bool bgn = false;
+            bool end = false;
 
             foreach (var metry in _metries)
             {
@@ -928,6 +938,116 @@ namespace ColorTextBlock.Avalonia
                     _intermediates.Add(metry);
                 }
             }
+        }
+
+        /// <summary>
+        /// The selected range, as offsets into the text of the block.
+        /// <para>
+        /// The offsets are the position of the pointers in the text, so they are independent
+        /// of the run the pointer belongs to: a paragraph that mixes inline styles is split
+        /// into several runs and every run has its own geometry.
+        /// </para>
+        /// </summary>
+        private bool TryGetSelectionRange(out int begin, out int end)
+        {
+            begin = 0;
+            end = 0;
+
+            var beginPhysical = _beginSelect as PhysicalTextPointer;
+            var endPhysical = _endSelect as PhysicalTextPointer;
+
+            if (beginPhysical is null || endPhysical is null)
+                return false;
+
+            begin = Math.Min(beginPhysical.Index, endPhysical.Index);
+            end = Math.Max(beginPhysical.Index, endPhysical.Index);
+
+            return true;
+        }
+
+        /// <summary>
+        /// The text of a run between two offsets, counted from the start of the run.
+        /// </summary>
+        private static string GetGeometryText(CGeometry metry, int from, int to)
+        {
+            if (metry is TextLineGeometry tlg)
+            {
+                return tlg.Text.Substring(tlg.Line.FirstTextSourceIndex + from, to - from);
+            }
+
+            if (metry is DecoratorGeometry dg)
+            {
+                var buffer = new StringBuilder();
+
+                int offset = 0;
+                foreach (var target in dg.Targets)
+                {
+                    int length = target.CaretLength;
+                    int targetBegin = offset;
+                    int targetEnd = offset + length;
+                    offset = targetEnd;
+
+                    if (targetEnd <= from || targetBegin >= to)
+                        continue;
+
+                    buffer.Append(GetGeometryText(
+                        target,
+                        Math.Max(from, targetBegin) - targetBegin,
+                        Math.Min(to, targetEnd) - targetBegin));
+                }
+
+                return buffer.ToString();
+            }
+
+            return string.Empty;
+        }
+
+        /// <summary>
+        /// The distance between the left edge of a run and the given offset inside that run.
+        /// </summary>
+        private static double GetOffsetDistance(CGeometry metry, int offset)
+        {
+            if (metry is TextLineGeometry tlg)
+            {
+                return tlg.Line.GetDistanceFromCharacterHit(
+                    new CharacterHit(tlg.Line.FirstTextSourceIndex + offset));
+            }
+
+            if (metry is DecoratorGeometry dg)
+            {
+                double distance = 0;
+
+                int acc = 0;
+                foreach (var target in dg.Targets)
+                {
+                    int length = target.CaretLength;
+
+                    if (offset <= acc + length)
+                        return distance + GetOffsetDistance(target, offset - acc);
+
+                    acc += length;
+                    distance += target.Width;
+                }
+
+                return distance;
+            }
+
+            return 0;
+        }
+
+        /// <summary>
+        /// Whether the run paints text. A run that only holds a control or a line break
+        /// marker must not be painted with the selection brush.
+        /// </summary>
+        private static bool IsTextGeometry(CGeometry metry)
+        {
+            if (metry is TextLineGeometry)
+                return true;
+
+            if (metry is DecoratorGeometry dg)
+                return dg.Targets.Any(IsTextGeometry);
+
+            return false;
         }
 
 
@@ -1021,47 +1141,30 @@ namespace ColorTextBlock.Avalonia
 
         public string GetSelectedText()
         {
-            var bgnPhysical = _beginSelect as PhysicalTextPointer;
-            var endPhysical = _endSelect as PhysicalTextPointer;
-
-            if (bgnPhysical is null || endPhysical is null)
-            {
+            if (!TryGetSelectionRange(out int selBegin, out int selEnd))
                 return string.Empty;
-            }
 
-            if (bgnPhysical > endPhysical)
+            var buffer = new StringBuilder();
+
+            int offset = 0;
+            foreach (var metry in _metries)
             {
-                var inter = bgnPhysical;
-                bgnPhysical = endPhysical;
-                endPhysical = inter;
+                int length = metry.CaretLength;
+                int metryBegin = offset;
+                int metryEnd = offset + length;
+                offset = metryEnd;
+
+                if (metryEnd <= selBegin || metryBegin >= selEnd)
+                    continue;
+
+                // The part of the run that is selected, as an offset inside the run.
+                int from = Math.Max(selBegin, metryBegin) - metryBegin;
+                int to = Math.Min(selEnd, metryEnd) - metryBegin;
+
+                buffer.Append(GetGeometryText(metry, from, to));
             }
 
-            if (ReferenceEquals(bgnPhysical.Geometry, endPhysical.Geometry))
-            {
-                if (bgnPhysical.Geometry is TextLineGeometry tlg)
-                {
-                    return tlg.Text.Substring(bgnPhysical.InternalIndex, endPhysical.InternalIndex - bgnPhysical.InternalIndex);
-                }
-                else return "";
-            }
-            else
-            {
-                var buffer = new StringBuilder();
-
-                if (bgnPhysical.Geometry is TextLineGeometry btlg)
-                    buffer.Append(btlg.Text.Substring(bgnPhysical.InternalIndex));
-
-                foreach (var inter in _intermediates)
-                {
-                    if (inter is TextLineGeometry itlg)
-                        buffer.Append(itlg.ToString());
-                }
-
-                if (endPhysical.Geometry is TextLineGeometry etlg)
-                    buffer.Append(etlg.Text.Substring(etlg.Line.FirstTextSourceIndex, endPhysical.InternalIndex - etlg.Line.FirstTextSourceIndex));
-
-                return buffer.ToString();
-            }
+            return buffer.ToString();
         }
     }
 

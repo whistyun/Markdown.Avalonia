@@ -26,10 +26,19 @@ namespace ColorTextBlock.Avalonia.Geometries
             LayoutForeground = owner.Foreground;
         }
 
+        internal override void RenderBackground(DrawingContext ctx)
+        {
+            var background = TemporaryBackground ?? Background;
+
+            if (background != null)
+            {
+                ctx.FillRectangle(background, new Rect(Left, Top, Width, Height));
+            }
+        }
+
         public override void Render(DrawingContext ctx)
         {
             var foreground = TemporaryForeground ?? Foreground;
-            var background = TemporaryBackground ?? Background;
 
             if (LayoutForeground != foreground)
             {
@@ -44,11 +53,6 @@ namespace ColorTextBlock.Avalonia.Geometries
                             Line.FirstTextSourceIndex,
                             Width,
                             parPrps)!;
-            }
-
-            if (background != null)
-            {
-                ctx.FillRectangle(background, new Rect(Left, Top, Width, Height));
             }
 
             Line.Draw(ctx, new Point(Left, Top));

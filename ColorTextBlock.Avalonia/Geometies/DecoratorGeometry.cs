@@ -182,16 +182,21 @@ namespace ColorTextBlock.Avalonia.Geometries
             }
         }
 
-        public override void Render(DrawingContext ctx)
+        internal override void RenderBackground(DrawingContext ctx)
         {
             using (ctx.PushTransform(Matrix.CreateTranslation(Left + Decorate.Margin.Left, Top + Decorate.Margin.Top)))
             {
                 Decorate.Background = Owner.Background;
                 Decorate.Arrange(new Rect(0, 0, Width, Height));
                 Decorate.Render(ctx);
-
             }
 
+            foreach (var target in Targets)
+                target.RenderBackground(ctx);
+        }
+
+        public override void Render(DrawingContext ctx)
+        {
             foreach (var target in Targets)
                 target.Render(ctx);
         }
